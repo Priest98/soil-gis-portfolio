@@ -1,0 +1,102 @@
+---
+title: "Soil statistics in R: descriptives, ANOVA with LSD, and correlation"
+output:
+  html_document: {toc: true, self_contained: true, theme: readable}
+params:
+  data: "../01-soil-hazard-pipeline/data/synthetic_points.csv"
+  synthetic: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE, fig.width = 8, fig.height = 4.6, dpi = 120)
+library(dplyr); library(tidyr); library(ggplot2)
+source("stats.R")
+```
+
+```{r banner, results="asis", echo=FALSE}
+if (params$synthetic) cat("> **The data in this report are synthetic.** They demonstrate the workflow only and say nothing about real soils.\n")
+```
+
+```{r load}
+d <- read.csv(params$data, check.names = FALSE)
+vars <- c("pH H2O", "Org. C (%)", "Total N (%)", "Avail. P (mg/kg)", "BD (g/cm3)", "Agg. Stab. (%)")
+long <- pivot_longer(d, all_of(vars), names_to = "property", values_to = "value")
+```
+
+## 1. Descriptive statistics
+
+```{r describe}
+long |> group_by(property) |>
+  summarise(n = n(), mean = mean(value), sd = sd(value), min = min(value), max = max(value),
+            cv_pct = 100 * sd / mean) |>
+  knitr::kable(digits = 3)
+```
+
+## 2. One-way ANOVA by area
+
+Groups with a single sample have no within-group variance, so they are left out of the ANOVA.
+
+```{r anova}
+keep <- names(which(table(d$LGA) > 1))
+g <- d[d$LGA %in% keep, ]
+do.call(rbind, lapply(vars, function(v) anova_row(g[[v]], g$LGA, v))) |> knitr::kable(digits = 4)
+```
+
+`levene_p` tests equal variances, `shapiro_p` tests normal residuals. Where either is below 0.05,
+rely on `welch_p` and `kruskal_p`, which drop those assumptions, rather than on `anova_p`.
+
+## 3. LSD comparisons
+
+Means sharing a letter do not differ at the 5% level. LSD is only read where the ANOVA is significant,
+and it does not correct for the number of comparisons. `p_holm` below does.
+
+```{r lsd}
+for (v in vars) {
+  if (anova_row(g[[v]], g$LGA, v)$anova_p < 0.05) {
+    cat("\n", v, "\n"); print(lsd_letters(g[[v]], g$LGA), row.names = FALSE, digits = 3)
+  }
+}
+```
+
+```{r holm}
+pairs <- do.call(rbind, lapply(vars, function(v) cbind(property = v, lsd_pairs(g[[v]], g$LGA))))
+cat(sum(pairs$p_lsd < .05), "pairs differ by LSD;", sum(pairs$p_holm < .05), "after Holm correction.\n")
+```
+
+## 4. Pearson correlations
+
+```{r cor}
+cm <- cor(d[vars]); knitr::kable(cm, digits = 2)
+```
+
+```{r corplot, echo=FALSE}
+as.data.frame(as.table(cm)) |>
+  ggplot(aes(Var1, Var2, fill = Freq)) + geom_tile(colour = "white") +
+  geom_text(aes(label = sprintf("%.2f", Freq)), size = 3.4) +
+  scale_fill_gradient2(low = "#2f6f9f", high = "#b5452c", limits = c(-1, 1), name = "r") +
+  labs(x = NULL, y = NULL, title = "Pearson correlation") + theme_minimal() +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1), panel.grid = element_blank())
+```
+
+## 5. Distribution by area
+
+```{r box, echo=FALSE, fig.height=6}
+ggplot(long, aes(LGA, value)) + geom_boxplot(outlier.size = .8, fill = "#e9dfcb") +
+  facet_wrap(~property, scales = "free_x", ncol = 2) + coord_flip() +
+  labs(x = NULL, y = NULL) + theme_minimal()
+```
+
+## 6. Comparison with SPSS
+
+```{r spss, results="asis", echo=FALSE}
+if (file.exists("spss_results.csv")) {
+  s <- read.csv("spss_results.csv"); r <- do.call(rbind, lapply(vars, function(v) anova_row(g[[v]], g$LGA, v)))
+  m <- merge(r[c("property", "F", "anova_p")], s, by = "property")
+  m$F_difference <- m$F - m$spss_F
+  print(knitr::kable(m, digits = 4))
+} else cat("No `spss_results.csv` was supplied, so nothing is compared here and no match is claimed. To add it, create a CSV with the columns `property, spss_F, spss_p`.\n")
+```
+
+```{r session, echo=FALSE}
+cat(R.version.string)
+```

@@ -1,0 +1,10 @@
+geopandas
+matplotlib
+numpy
+openpyxl
+pandas
+pytest
+rasterio
+reportlab
+requests
+scipy

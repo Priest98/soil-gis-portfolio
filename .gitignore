@@ -1,0 +1,7 @@
+__pycache__/
+.pytest_cache/
+02-water-soil-screening/data/
+*.xls*
+!03-field-form/soil_sampling_form.xlsx
+private/
+spss_results.csv
